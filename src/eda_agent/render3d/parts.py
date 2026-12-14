@@ -78,8 +78,15 @@ def material_for(role: str, colour: Optional[tuple[float, ...]]) -> dict[str, An
     opacity = float(colour[3]) if colour and len(colour) > 3 else 1.0
     colour = tuple(colour[:3]) if colour else None
     lin = tuple(_srgb_to_linear(c) for c in colour) if colour else None
+    # The model's own colour is kept; the role or the colour's character only
+    # chooses the finish (roughness, metal, coat). A clear lens stays clear.
+    def finish(name: str) -> dict[str, Any]:
+        m = dict(MATERIALS[name])
+        if lin and opacity >= 0.99 and name != "lens":
+            m["base"] = lin
+        return m
     if role in MATERIALS and MATERIALS[role] is not None:
-        return dict(MATERIALS[role])
+        return finish(role)
     if lin and opacity < 0.99:
         o = max(0.0, opacity)
         return {"base": tuple((1 - o) + c * o for c in lin), "roughness": 0.08,
@@ -92,11 +99,11 @@ def material_for(role: str, colour: Optional[tuple[float, ...]]) -> dict[str, An
     spread = max(r, g, b) - min(r, g, b)
     # Untinted mid greys are almost always plated metal in vendor models.
     if spread < 0.06 and 0.45 <= max(r, g, b) <= 0.9:
-        return dict(MATERIALS["metal"])
+        return finish("metal")
     if r > 0.6 and g > 0.4 and b < 0.25 and r > g > b:
-        return dict(MATERIALS["gold"])
+        return finish("gold")
     if max(r, g, b) < 0.12:
-        return dict(MATERIALS["body"])
+        return finish("body")
     return {"base": lin, "roughness": 0.5}
 
 
@@ -116,7 +123,7 @@ def cache_path(step: Path, deflection: float = DEFLECTION_MM) -> Path:
     with open(step, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    h.update(f"{deflection}:{ANGLE:.4f}:v4".encode())
+    h.update(f"{deflection}:{ANGLE:.4f}:v5".encode())
     return step.with_name(step.stem + f".{h.hexdigest()[:16]}.mesh.npz")
 
 

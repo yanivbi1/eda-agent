@@ -284,7 +284,7 @@ def background_settings(background: str, backdrop_width_mm: float = 300.0
 
 def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
            background: str, seed: int = 1, denoise: bool = True,
-           backdrop_width_mm: float = 300.0) -> tuple[Image.Image, dict[str, Any]]:
+           backdrop_width_mm: float = 300.0, scene_out: str = "") -> tuple[Image.Image, dict[str, Any]]:
     """The picture, and how it was made."""
     if quality not in QUALITY:
         raise ValueError(f"quality is one of {', '.join(QUALITY)}")
@@ -315,6 +315,11 @@ def render(scene: BoardScene, view: View, width: int, height: int, quality: str,
         # over (half a turn about x, not a mirror) and laid on the surface.
         arrays, view = _turned_over(arrays, scene.thickness_mm), View(
             180.0 - view.azimuth, -view.elevation, view.zoom, view.ortho, view.depth_of_field)
+    if scene_out:
+        import pickle
+        with open(scene_out, "wb") as f:
+            pickle.dump({"arrays": arrays, "materials": materials, "textures": textures,
+                         "thickness_mm": scene.thickness_mm, "size_mm": scene.size_mm}, f)
     # The board and its parts are framed, not the surface they lie on.
     framed = arrays["positions"]
     if floor is not None and view.elevation > 0 and not (view.ortho and floor.name == "studio"):

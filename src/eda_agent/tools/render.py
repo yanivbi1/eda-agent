@@ -237,6 +237,8 @@ def register_render_tools(mcp):
         backdrop_width_mm: float = 300.0,
         show_components: bool = True,
         depth_of_field: float = 0.15,
+        silk_text: bool = True,
+        scene_out: str = "",
     ) -> dict[str, Any]:
         """A photographic picture of the active board, raytraced: solder
         mask over raised copper, finish, silkscreen, drills, edges, the
@@ -280,6 +282,11 @@ def register_render_tools(mcp):
                 camera sees a board, and up to 2 blur what
                 is nearer or farther than the board's middle, more as
                 ``zoom`` comes closer, as a macro lens does.
+            silk_text: False leaves out every silkscreen text (designators,
+                comments, labels); silkscreen lines and outlines stay.
+            scene_out: Also save the board's finished scene (meshes,
+                materials, textures) to this .pkl path, to place the board
+                in a larger scene.
 
         Returns:
             ``ok``, ``path``, ``renderer``, ``seconds``, ``board_mm``,
@@ -320,6 +327,9 @@ def register_render_tools(mcp):
         geometry = await bridge.send_command_async("generic.get_pcb_geometry", {}, timeout=180.0)
         if not isinstance(geometry, dict) or not geometry.get("outline"):
             return {"ok": False, "reason": "the active board gave no outline"}
+        if not silk_text:
+            # Silkscreen outlines stay; designators, comments and labels go.
+            geometry["texts"] = []
         from ..bridge.stackup import layer_stackup
         stackup = await layer_stackup(bridge, timeout=60.0)
         polygons = await bridge.send_command_async("pcb.get_polygons", {}, timeout=60.0)
@@ -330,22 +340,36 @@ def register_render_tools(mcp):
                     "pcb.pour_copper", {"index": str(p["index"])}, timeout=120.0))
         notes: list[str] = []
         step_path: Optional[Path] = None
+        # Altium writes the STEP relative to the board's user origin (Edit >
+        # Origin), while the board outline is in absolute coordinates; the
+        # parts are moved by the origin so the two frames agree.
+        origin_mm = (0.0, 0.0)
         if show_components:
             step_path, why = await _export_parts(bridge)
             if why:
                 notes.append(why)
+            info = await bridge.send_command_async("generic.get_document_info", {}, timeout=60.0)
+            if isinstance(info, dict):
+                origin_mm = (float(info.get("origin_x") or 0.0) * 0.0254,
+                             float(info.get("origin_y") or 0.0) * 0.0254)
 
         def work():
             parts = None
             if step_path is not None:
                 parts = render3d.parts.load(str(step_path))
+                if origin_mm != (0.0, 0.0):
+                    import numpy as np
+                    parts.positions = (parts.positions + np.array(
+                        [origin_mm[0], origin_mm[1], 0.0], parts.positions.dtype)).astype(
+                        parts.positions.dtype)
                 _prune_part_caches(step_path)
             scene = render3d.build(geometry, stackup, pours, look,
                                    soldered=parts.designators if parts else (), parts=parts)
             scene.parts = parts
             img, info = render3d.render(
                 scene, render3d.view_for(view, azimuth, elevation, zoom, depth_of_field),
-                width, height, quality, background, backdrop_width_mm=backdrop_width_mm)
+                width, height, quality, background, backdrop_width_mm=backdrop_width_mm,
+                scene_out=scene_out)
             return scene, img, info
 
         try:
